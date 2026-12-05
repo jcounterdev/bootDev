@@ -1,0 +1,2 @@
+# Files hidden from search/explorer tools but still tracked by Git
+uv.lock

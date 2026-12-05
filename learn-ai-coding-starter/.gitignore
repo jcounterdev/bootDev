@@ -1,0 +1,14 @@
+.venv/
+.ruff_cache/
+.pytest_cache/
+__pycache__/
+.out
+node_modules/
+
+# Playground run logs
+logs/
+
+# OpenCode local configuration and tooling
+.opencode/
+opencode.json
+opencode.jsonc

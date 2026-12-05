@@ -1,0 +1,176 @@
+package main
+
+// Next Time:
+// Do same text formatting for game loop as for the lobby loop
+// Make it so that the game doesn't start until all players have passed
+// the "Press enter to continue message"?
+// Maybe have a message post saying x player is ready when the press enter
+// and after the last player does the console will say game is starting!
+// Use something like print("\033[2A") to format text in such a way that it gets
+// rid of the old cursors and partial inputs.
+// The timing of the log makes it look like clients can receive messages before they even send them. Maybe add a slight delay?
+
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/gorilla/websocket"
+	"github.com/havokmoobii/fourSouls/internal/gamelogic"
+	"github.com/havokmoobii/fourSouls/internal/routing"
+)
+
+func main() {
+	cfg := routing.ClientConfig{
+		GS:          gamelogic.GameState{},
+		StartSignal: false,
+		CloseSignal: false,
+	}
+
+	fmt.Println("Welcome to the Four Souls client!")
+
+	var err error
+	cfg.Username, err = gamelogic.ClientWelcome()
+	if err != nil {
+		return
+	}
+
+	fmt.Println()
+	gamelogic.PrintLobbyHelp()
+
+	err = cfg.CheckServer()
+	if err != nil {
+		fmt.Print("\nerror: ", err)
+		fmt.Println()
+	}
+
+	// Lobby loop
+	for {
+		fmt.Println()
+		fmt.Print("> ")
+		words := gamelogic.GetInput()
+		if cfg.StartSignal {
+			// this needs to come after breaking out of the loop actually..
+			cfg.WaitForStart()
+			break
+		}
+		if len(words) == 0 {
+			continue
+		}
+
+		//fmt.Print("\033[2A") //TEST
+
+		switch words[0] {
+		case "create":
+			if cfg.RoomNumber != 0 {
+				fmt.Println("Cannot join multiple rooms!")
+				continue
+			}
+			err = cfg.CreateRoom()
+			if err != nil {
+				fmt.Print("\nerror: ", err)
+			}
+		case "join":
+			if len(words) < 2 {
+				fmt.Println("Join command must include a room number!")
+				continue
+			}
+			if cfg.RoomNumber != 0 {
+				fmt.Println("Cannot join multiple rooms!")
+				continue
+			}
+			err = cfg.JoinRoom(words[1])
+			if err != nil {
+				fmt.Print("\nerror: ", err)
+			}
+		case "start":
+			if cfg.RoomNumber == 0 {
+				fmt.Println("Cannot start without joining or creating a room!")
+				continue
+			}
+			err = cfg.SendPost(routing.Post{
+				Kind: routing.PostGameStart,
+			})
+			if err != nil {
+				fmt.Print("error: ", err)
+			}
+		case "quit":
+			return
+		case "help":
+			gamelogic.PrintLobbyHelp()
+		default:
+			fmt.Println("\nUnknown command")
+		}
+	}
+	defer cfg.Conn.Close()
+
+	gamelogic.PrintClientHelp()
+
+	// Game Loop
+	for {
+		fmt.Print("> ")
+		words := gamelogic.GetInput()
+		if len(words) == 0 {
+			continue
+		}
+
+		fmt.Print("\033[2A") //TEST
+
+		switch words[0] {
+		case "do":
+			err = cfg.SendPost(routing.Post{
+				Kind: routing.PostStateUpdate,
+				GS:   cfg.GS,
+				Msg: routing.Message{
+					Sender: cfg.Username,
+				},
+			})
+			if err != nil {
+				fmt.Print("error: ", err)
+			}
+		case "chat":
+			if len(words) > 1 {
+				err = cfg.SendPost(routing.Post{
+					Kind: routing.PostChat,
+					Msg: routing.Message{
+						Sender: cfg.Username,
+						Body:   strings.Join(words[1:], " "),
+					},
+				})
+				if err != nil {
+					fmt.Print("error: ", err)
+				}
+			} else {
+				fmt.Print("\nerror: 'chat' must be followed by a message!\n\n> ")
+			}
+		case "dm":
+			if len(words) > 2 {
+				// Once usernames are tracked in gamestate, check if valid recipient here
+				err = cfg.SendPost(routing.Post{
+					Kind: routing.PostChat,
+					Msg: routing.Message{
+						Sender:    cfg.Username,
+						Recipient: words[1],
+						Body:      strings.Join(words[2:], " "),
+					},
+				})
+				if err != nil {
+					fmt.Print("error: ", err)
+				}
+			} else {
+				fmt.Print("\nerror: 'dm' must be followed by a username and a message!\n\n> ")
+			}
+		case "quit":
+			cfg.CloseSignal = true
+			err = cfg.Conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+			if err != nil {
+				fmt.Println("write close:", err)
+			}
+			return
+		case "help":
+			gamelogic.PrintClientHelp()
+		default:
+			fmt.Println("Unknown command")
+		}
+	}
+}
